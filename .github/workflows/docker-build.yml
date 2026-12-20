@@ -1,0 +1,137 @@
+name: Build and Push
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      cleanup-dry-run:
+        description: 'Only list the package versions the cleanup would delete'
+        type: boolean
+        default: true
+
+env:
+  REGISTRY: ghcr.io
+  TEST_IMAGE: opensmtpd-docker:test
+  TEST_IMAGE_ARM64: opensmtpd-docker:test-arm64
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ${{ env.TEST_IMAGE }}
+
+      - name: Smoke test
+        run: bash tests/smoke.sh "$TEST_IMAGE"
+
+      - name: Build arm64 test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: ${{ env.TEST_IMAGE_ARM64 }}
+
+      - name: Smoke test (arm64, emulated)
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/arm64
+        run: bash tests/smoke.sh "$TEST_IMAGE_ARM64"
+
+      - name: Scan for vulnerabilities
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$TEST_IMAGE"
+
+      - name: Read OpenSMTPD version
+        id: opensmtpd
+        run: |
+          version="$(docker run --rm --entrypoint smtpd "$TEST_IMAGE" -h 2>&1 | sed -n 's/^version: OpenSMTPD \([0-9]\+\.[0-9]\+\.[0-9]\+\).*/\1/p')"
+          if [ -z "$version" ]; then
+            echo "::error::could not read the OpenSMTPD version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=raw,value=${{ steps.opensmtpd.outputs.version }},enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=${{ steps.opensmtpd.outputs.minor }},enable=${{ github.ref == 'refs/heads/main' }}
+            type=schedule,pattern={{date 'YYYYMMDD'}}
+            type=sha,prefix=
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # Weekly builds add a date tag and a commit tag every week. Version tags,
+  # latest and main are never deleted.
+  cleanup:
+    needs: build-and-push
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: cleanup-images
+    permissions:
+      packages: write
+
+    steps:
+      - name: Delete old package versions
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          package: opensmtpd-docker
+          use-regex: true
+          # date tags (YYYYMMDD) and short commit tags
+          delete-tags: '^([0-9]{8}|[0-9a-f]{7})$'
+          # flat alternation: nested quantifiers are rejected by the action's ReDoS check
+          exclude-tags: '^(latest|main|v.*|[0-9]+\.[0-9]+\.[0-9]+|[0-9]+\.[0-9]+)$'
+          older-than: 90 days
+          # images left without any tag, e.g. previous builds of latest
+          delete-untagged: true
+          validate: true
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.cleanup-dry-run }}

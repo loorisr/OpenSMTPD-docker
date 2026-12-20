@@ -1,0 +1,41 @@
+services:
+  opensmtpd:
+    image: ghcr.io/loorisr/opensmtpd-docker:latest
+    container_name: opensmtpd
+    hostname: opensmtpd
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - spool:/var/spool/smtpd
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
+      - SETGID
+      - SETUID
+      - SYS_CHROOT
+    security_opt:
+      - no-new-privileges:true
+    secrets:
+      - smtp_password
+    environment:
+      - TZ=UTC
+      - SMTP_HOST=smtp.example.com
+      - SMTP_PORT=465
+      - SMTP_STARTTLS=off
+      - SMTP_AUTH=on
+      - SMTP_USER=your-email@example.com
+      - SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+      - SMTP_FROM=your-email@example.com
+
+volumes:
+  spool:
+
+secrets:
+  smtp_password:
+    file: ./secrets/smtp_password.txt
