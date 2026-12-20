@@ -2,7 +2,7 @@
 
 Docker image for running [OpenSMTPD](https://www.opensmtpd.org/) as an outgoing SMTP relay **with a queue**. It accepts mail on port 2500 and forwards it to an upstream SMTP server. If that server or DNS is unavailable, mail waits on disk and is retried automatically.
 
-It is lightweight (about 21 MB) and available for `linux/amd64` and `linux/arm64`. Each build is scanned with [Trivy](https://trivy.dev/) and is not published if a fixable high or critical vulnerability is found.
+It is lightweight (about 23 MB) and available for `linux/amd64` and `linux/arm64`. Each build is scanned with [Trivy](https://trivy.dev/) and is not published if a fixable high or critical vulnerability is found.
 
 It uses the same port and main variables as [msmtpd-docker](https://github.com/loorisr/msmtpd-docker), which is simpler but has no queue.
 
