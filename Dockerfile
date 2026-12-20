@@ -1,6 +1,7 @@
 FROM alpine:3.25
 
-RUN apk add --no-cache \
+# Security fixes reach the Alpine repositories before the base image.
+RUN apk upgrade --no-cache && apk add --no-cache \
     opensmtpd \
     tzdata
 
