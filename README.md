@@ -76,11 +76,17 @@ Applications on the same Docker network can then send mail via `opensmtpd:2500`,
 | `SMTP_AUTH` | `off` | `on` / `off`. Log in to the upstream server; requires `SMTP_TLS=on` |
 | `SMTP_USER` | | Username, without colons or spaces |
 | `SMTP_PASSWORD` | | Password; it cannot end with a space |
-| `SMTP_FROM` | | If set, replaces the envelope sender of every mail. The `From` header is not changed |
+| `SMTP_FROM` | | If set, replaces the envelope sender, unless it is empty (see [Sender](#sender)). The `From` header is not changed |
 | `SMTP_DOMAIN` | container hostname | Name announced to clients and to the upstream server |
 | `TZ` | `UTC` | Container timezone (e.g. `Europe/Paris`) |
 
 All `SMTP_*` variables support the `_FILE` suffix to read the value from a file, such as a Docker secret. The container refuses to start if a value is invalid, or if a variable and its `_FILE` counterpart are both set.
+
+## Sender
+
+**Applications must set their own sender.** Unlike msmtpd, OpenSMTPD does not add a missing `From` header, and `SMTP_FROM` does not replace an empty envelope sender (`from=<>` in the logs). The upstream server may accept such a mail, which is then likely to be rejected or marked as spam later, without any error in the relay logs.
+
+For example, the Node-RED e-mail node without authentication sends no sender at all: set `msg.from` before it, with a change node.
 
 ## Queue
 
